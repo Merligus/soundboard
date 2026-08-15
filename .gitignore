@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*~
+.directory
+
+# OS
+.DS_Store
+
+# Runtime data the app writes. None of this belongs in the repo — it is the
+# user's own library, recordings and caches, and lives under XDG directories
+# anyway. Listed here in case someone runs with XDG_* pointed at the checkout.
+library/
+recordings/
+recovery/
+*.wav
+*.flac
+*.ogg
+*.mp3
+*.m4a
+library.json
+settings.json
+state.json
+bindings.json
+
+# Test and spike artifacts
+/tmp/
+*.log
+.coverage
+htmlcov/
+.pytest_cache/
