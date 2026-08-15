@@ -21,9 +21,13 @@ venv/
 # Runtime data the app writes. None of this belongs in the repo — it is the
 # user's own library, recordings and caches, and lives under XDG directories
 # anyway. Listed here in case someone runs with XDG_* pointed at the checkout.
-library/
-recordings/
-recovery/
+#
+# These MUST stay anchored with a leading slash. Unanchored, "library/" also
+# matches soundboard/library/ — the source package — and git silently excludes
+# it from every commit, producing a repo that cannot import itself.
+/library/
+/recordings/
+/recovery/
 *.wav
 *.flac
 *.ogg
