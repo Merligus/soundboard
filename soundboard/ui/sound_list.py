@@ -7,6 +7,17 @@ Removal is deliberately **two** separate actions, because they are not the same
 thing: "Remove from Library" forgets the entry and leaves the file alone, while
 "Delete File…" unlinks it and says so first. Collapsing them into one item is how
 a user loses audio they cannot get back.
+
+Ordering is the library's job, not the view's. `setSortingEnabled` is left off
+and the header only *reports* the sort: sorting in the widget would order the
+`QTreeWidgetItem`s lexically — F1, F10, F11, F2 for hotkeys and "0:04.1" as a
+string for durations — and the result would not survive a refresh, let alone a
+restart.
+
+Every sort is computed, never hand-arranged. A drag-to-reorder "custom" mode was
+built and removed: it fought the list's existing drag-out-to-regroup gesture and
+its extended selection, so a keyboard nudge moved whatever happened to be
+selected rather than the row under the cursor.
 """
 
 from __future__ import annotations
@@ -17,12 +28,17 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QHeaderView, QMenu, QTreeWidget, QTreeWidgetItem,
 )
 
-from ..library.model import Library, Sound
+from ..library.model import Library, Sound, SortMode
 from . import icons as ic
 from .metrics import metrics
 
 _ID = Qt.ItemDataRole.UserRole
 MIME = "application/x-soundboard-sounds"
+
+#: Which column reports which sort mode. Date added and Custom have no column,
+#: so the header shows no indicator for them.
+_COLUMN_MODE = {0: SortMode.NAME, 1: SortMode.DURATION, 2: SortMode.HOTKEY}
+_MODE_COLUMN = {m: c for c, m in _COLUMN_MODE.items()}
 
 
 class SoundList(QTreeWidget):
@@ -35,6 +51,7 @@ class SoundList(QTreeWidget):
     assign_slot_requested = Signal(str)
     files_dropped = Signal(list)
     selection_changed = Signal()
+    sort_changed = Signal()
 
     def __init__(self, lib: Library, parent=None):
         super().__init__(parent)
@@ -52,6 +69,7 @@ class SoundList(QTreeWidget):
         self.setSortingEnabled(False)
         self.setAcceptDrops(True)
         self.setDragEnabled(True)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
         self.setDropIndicatorShown(False)
 
         hdr = self.header()
@@ -59,6 +77,11 @@ class SoundList(QTreeWidget):
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
         hdr.setStretchLastSection(False)
+        hdr.setSectionsClickable(True)
+        hdr.setSortIndicatorShown(True)
+        hdr.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        hdr.sectionClicked.connect(self._on_header_clicked)
+        hdr.customContextMenuRequested.connect(self._on_header_menu)
         self.setColumnWidth(1, metrics.gu(4.5))
         self.setColumnWidth(2, metrics.gu(5.5))
 
@@ -66,6 +89,7 @@ class SoundList(QTreeWidget):
         self.itemDoubleClicked.connect(self._on_double_click)
         self.itemChanged.connect(self._on_item_changed)
         self.itemSelectionChanged.connect(self.selection_changed)
+        self._sync_sort_indicator()
 
     # -- population -------------------------------------------------------
     def show_group(self, group_id: str) -> None:
@@ -76,9 +100,11 @@ class SoundList(QTreeWidget):
         keep = set(self.selected_ids())
         self.blockSignals(True)
         self.clear()
-        for s in self.lib.in_group(self._group):
+        for s in self.lib.in_group(self._group, self.lib.sort_mode,
+                                   self.lib.sort_reverse):
             self.addTopLevelItem(self._make_item(s))
         self.blockSignals(False)
+        self._sync_sort_indicator()
         if keep:
             for i in range(self.topLevelItemCount()):
                 item = self.topLevelItem(i)
@@ -103,6 +129,57 @@ class SoundList(QTreeWidget):
                                      | Qt.AlignmentFlag.AlignVCenter))
         item.setTextAlignment(2, int(Qt.AlignmentFlag.AlignCenter))
         return item
+
+    # -- sorting ----------------------------------------------------------
+    def _sync_sort_indicator(self) -> None:
+        """Point the header arrow at the active mode, or hide it."""
+        hdr = self.header()
+        col = _MODE_COLUMN.get(self.lib.sort_mode)
+        blocked = hdr.blockSignals(True)
+        hdr.setSortIndicatorShown(col is not None)
+        if col is not None:
+            hdr.setSortIndicator(
+                col, Qt.SortOrder.DescendingOrder if self.lib.sort_reverse
+                else Qt.SortOrder.AscendingOrder)
+        hdr.blockSignals(blocked)
+
+    def set_sort(self, mode: SortMode, reverse: bool | None = None) -> None:
+        """Change the sort. Re-picking the active mode flips the direction."""
+        if reverse is None:
+            reverse = (not self.lib.sort_reverse
+                       if mode == self.lib.sort_mode else False)
+        self.lib.sort_mode = mode
+        self.lib.sort_reverse = bool(reverse)
+        self.refresh()
+        self.sort_changed.emit()
+
+    def _on_header_clicked(self, col: int) -> None:
+        mode = _COLUMN_MODE.get(col)
+        if mode is not None:
+            self.set_sort(mode)
+
+    def _sort_menu(self, parent: QMenu | None = None) -> QMenu:
+        menu = QMenu("Sort by", parent)
+        for mode in (SortMode.HOTKEY, SortMode.NAME, SortMode.DURATION,
+                     SortMode.ADDED):
+            act = menu.addAction(
+                mode.label, lambda _=False, m=mode: self.set_sort(m))
+            act.setCheckable(True)
+            act.setChecked(self.lib.sort_mode == mode)
+        menu.addSeparator()
+        rev = menu.addAction(
+            "Reverse order",
+            lambda: self.set_sort(self.lib.sort_mode,
+                                  not self.lib.sort_reverse))
+        rev.setCheckable(True)
+        rev.setChecked(self.lib.sort_reverse)
+        return menu
+
+    def _on_header_menu(self, pos) -> None:
+        # Hold the menu in a local: an unparented QMenu is destroyed as soon
+        # as the last Python reference goes, taking its actions with it.
+        menu = self._sort_menu(self)
+        menu.exec(self.header().mapToGlobal(pos))
 
     # -- selection --------------------------------------------------------
     def selected_ids(self) -> list[str]:
@@ -143,6 +220,11 @@ class SoundList(QTreeWidget):
         super().keyPressEvent(ev)
 
     def _on_context_menu(self, pos) -> None:
+        self.build_context_menu(pos).exec(self.viewport().mapToGlobal(pos))
+
+    def build_context_menu(self, pos) -> QMenu:
+        """Assemble the row menu. Separate from exec() so it is testable —
+        exec() spins a modal loop and cannot be driven from a test."""
         item = self.itemAt(pos)
         ids = self.selected_ids()
         menu = QMenu(self)
@@ -182,7 +264,9 @@ class SoundList(QTreeWidget):
             act_del.setToolTip("Permanently delete the audio file")
         else:
             menu.addAction("Nothing selected").setEnabled(False)
-        menu.exec(self.viewport().mapToGlobal(pos))
+        menu.addSeparator()
+        menu.addMenu(self._sort_menu(menu))
+        return menu
 
     # -- drag out ---------------------------------------------------------
     def mousePressEvent(self, ev) -> None:

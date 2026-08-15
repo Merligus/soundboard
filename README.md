@@ -19,6 +19,8 @@ Think Windows' Soundpad, for Linux.
 - **Edit recordings** in a built-in waveform editor: cut an interval out, crop to an interval, gain,
   fade in/out, audition a selection, undo/redo, save as WAV / FLAC / OGG / MP3.
 - **Organise sounds into groups**, with a library that persists across restarts.
+- **Sort the list** by hotkey, name, duration or date added — click a column
+  header (again to reverse), or right-click for “Sort by”.
 - **Playback speed** `0.25×` … `2×`.
 
 ---
@@ -113,7 +115,7 @@ correct even if you rebind things in System Settings.
 python3 tests/test_audio_core.py        # and the other test_*.py
 ```
 
-573 headless tests, no audio hardware or display required (they run offscreen). The `spikes/`
+628 headless tests, no audio hardware or display required (they run offscreen). The `spikes/`
 directory holds standalone scripts that verify behaviour against the live system — monitor capture,
 the output path, the hotkey portal handshake, and an end-to-end check that a sound really reaches the
 virtual microphone.

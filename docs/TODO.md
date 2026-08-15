@@ -1,3 +1,84 @@
+# Round 5 (2026-08-15)
+
+## 15. Renaming a group did nothing — ✅ FIXED
+
+Only ever broken for groups that **contain sounds**, which is why it looked
+total rather than intermittent: an empty group renamed fine.
+
+The sidebar row's display text carries the sound count — `Effects  (3)`. The
+rename button stripped that suffix with `setText()` before opening the editor,
+which changed the item's text, which emitted `itemChanged`, which the handler
+read as a genuine rename. `MainWindow` then rebuilt both views, and
+`GroupSidebar.refresh()` calls `tree.clear()` — destroying the very item whose
+editor was about to open. The next line, `editItem(item, 0)`, then hit a deleted
+C++ object:
+
+```
+RuntimeError: libshiboken: Internal C++ object (QTreeWidgetItem) already deleted.
+```
+
+PySide swallows an exception raised inside a slot, so the button silently did
+nothing. An empty group has no `(n)` suffix, `setText` was a no-op, Qt skipped
+the signal, and the whole chain never started.
+
+Three changes, each of which alone would have prevented it:
+
+* The real group name now lives in its own item role, and the tree subclass
+  strips the count in `edit()` — so **every** trigger (F2, the button, the
+  context menu) opens an editor showing `Effects`, not `Effects  (3)`.
+  `QTreeWidgetItem` cannot do this the obvious way: it **aliases `EditRole` onto
+  `DisplayRole`** (verified — setting one reads back through the other).
+* `_on_item_changed` compares against the stored name and returns early when
+  nothing changed, so a no-op edit can never trigger a rebuild.
+* `_rename_current` no longer touches the text at all.
+
+## 16. Sortable sound list — ✅ DONE
+
+By **Hotkey**, **Name**, **Duration** or **Date added**. Click a column header
+(click again to reverse), or use "Sort by" in the list's or the header's context
+menu. The choice persists in `library.json`.
+
+### A hand-arranged "Custom" mode was built and then removed
+Shipped in the first pass with drag-to-reorder and `Ctrl+Up`/`Ctrl+Down`, and
+withdrawn after testing: the keyboard nudge moved *the whole selection* rather
+than one row, because the list is `ExtendedSelection` and a nudge re-selected as
+it went. Reordering also fought the list's existing drag-out-to-regroup gesture —
+the same drag had to mean two different things depending on a mode flag.
+
+Deliberately **not** replaced with a fixed version. Every remaining sort is
+*computed*, which is what makes the whole feature cheap: no `order` field on
+`Sound`, no persistence of positions, no interaction with drag-and-drop, and the
+list is identical on every machine that loads the same library. Should this come
+back, it needs its own gesture (a dedicated drag handle column) rather than
+overloading row drag, and single-row-only keyboard moves.
+
+`SortMode` no longer has a `CUSTOM` member, and `Library.from_dict` maps the
+retired `"custom"` value back to `NAME` — a library saved during the window
+where it existed still loads.
+
+`setSortingEnabled` stays **off** and the header only *reports* the sort. Letting
+the widget sort would order the items as strings — `F1, F10, F11, F2` for
+hotkeys, and `"0:04.1"` lexically for durations — and the result would survive
+neither a refresh nor a restart. Sorting is a library operation; the view asks
+for an order and renders it.
+
+Details worth remembering:
+
+* **Unassigned hotkeys and unknown durations sort last**, not first. Duration is
+  `-1` when unknown, which would otherwise pose as the shortest sound.
+* Every sort key ends in the lowered name, so ties are stable rather than
+  falling back to insertion order.
+* Membership is resolved *before* sorting, so "Recently Recorded" still means
+  the 20 newest even while sorting by name.
+* `Library.in_group()` with no mode keeps its old contract — natural order per
+  group, newest-first for Recent. Only the view passes the user's preference, so
+  no non-UI caller is at the mercy of a view setting.
+* The list keeps `DragDrop` in every mode — it also accepts audio files dropped
+  in from a file manager, and restricting the drag-drop mode would have silently
+  killed that.
+
+---
+
 # Round 4 (2026-08-14)
 
 ## 13. Eight playback speeds — ✅ DONE

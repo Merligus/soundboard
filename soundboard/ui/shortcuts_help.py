@@ -175,9 +175,15 @@ class ShortcutsHelp(QDialog):
             ("Enter", "Play as mic (also double-click)"),
             ("Del", "Remove from library (keeps the file)"),
             ("Shift+Del", "Delete the file from disk"),
-            ("F2", "Rename"),
+            ("F2", "Rename (a sound, or the selected group)"),
         ]
-        self._section("Main window", main_rows)
+        sort = getattr(getattr(w, "lib", None), "sort_mode", None)
+        if sort is not None:
+            main_rows.append(
+                ("Click a header", f"Sort the list — currently {sort.label}"))
+        self._section("Main window", main_rows,
+                      "Right-click the list or its header for “Sort by”. "
+                      "Clicking the active column again reverses it.")
 
         # -- editor -------------------------------------------------------
         self._section("Waveform editor", [

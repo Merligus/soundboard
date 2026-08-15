@@ -23,6 +23,35 @@ from .metrics import SMALL, metrics
 
 _ID = Qt.ItemDataRole.UserRole
 _IS_GROUP = Qt.ItemDataRole.UserRole + 1
+#: The group's real name, kept apart from the display text, which also carries
+#: the "  (n)" sound count.
+_NAME = Qt.ItemDataRole.UserRole + 2
+
+
+class _SidebarTree(QTreeWidget):
+    """A tree whose editor shows the bare group name, not the display text.
+
+    `QTreeWidgetItem` aliases `EditRole` onto `DisplayRole` (verified — setting
+    one returns the other), so an editable row cannot simply carry a separate
+    edit value. Stripping the count here instead means every edit trigger goes
+    through one place: F2, the toolbar button, and the context menu all open an
+    editor reading "Effects" rather than "Effects  (3)".
+    """
+
+    def edit(self, index, trigger, event) -> bool:
+        if (trigger != QAbstractItemView.EditTrigger.NoEditTriggers
+                and index.isValid()):
+            item = self.itemFromIndex(index)
+            if item is not None and item.data(0, _IS_GROUP):
+                raw = item.data(0, _NAME) or item.text(0)
+                if item.text(0) != raw:
+                    # Must not emit itemChanged: the handler would read this
+                    # as a rename and rebuild the tree out from under us.
+                    blocked = self.signalsBlocked()
+                    self.blockSignals(True)
+                    item.setText(0, raw)
+                    self.blockSignals(blocked)
+        return super().edit(index, trigger, event)
 
 
 class GroupSidebar(QWidget):
@@ -41,7 +70,7 @@ class GroupSidebar(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
 
-        self.tree = QTreeWidget(self)
+        self.tree = _SidebarTree(self)
         self.tree.setHeaderHidden(True)
         self.tree.setRootIsDecorated(False)
         self.tree.setUniformRowHeights(True)
@@ -138,6 +167,7 @@ class GroupSidebar(QWidget):
         item = QTreeWidgetItem([label])
         item.setData(0, _ID, gid)
         item.setData(0, _IS_GROUP, is_group)
+        item.setData(0, _NAME, label)
         item.setIcon(0, ic.icon(icon, 16))
         item.setToolTip(0, f"{label} — {count} sound{'s' if count != 1 else ''}")
         if count:
@@ -184,15 +214,21 @@ class GroupSidebar(QWidget):
         if not item.data(0, _IS_GROUP):
             return
         gid = item.data(0, _ID)
-        # Strip the "(n)" suffix the display adds before treating it as a name.
+        # The editor is fed the bare name (see _SidebarTree.edit), but a stray
+        # suffix here would silently become part of the group name.
         text = item.text(0).rsplit("  (", 1)[0].strip()
-        if text:
-            self.group_renamed.emit(gid, text)
+        if not text or text == item.data(0, _NAME):
+            # Nothing actually changed. Emitting anyway makes the window
+            # rebuild this tree, deleting the very item being edited.
+            return
+        item.setData(0, _NAME, text)
+        self.group_renamed.emit(gid, text)
 
     def _rename_current(self) -> None:
         item = self.tree.currentItem()
         if item is not None and item.data(0, _IS_GROUP):
-            item.setText(0, item.text(0).rsplit("  (", 1)[0])
+            # No text surgery here — the tree strips the count on edit(), for
+            # every trigger rather than just this one.
             self.tree.editItem(item, 0)
 
     def _remove_current(self) -> None:

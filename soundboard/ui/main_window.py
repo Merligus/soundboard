@@ -401,6 +401,9 @@ class MainWindow(QMainWindow):
         self.list.move_requested.connect(self._move_sounds)
         self.list.assign_slot_requested.connect(self._assign_slot)
         self.list.files_dropped.connect(self._import_paths)
+        # The sort lives in the library file, so it only needs marking dirty —
+        # the debounced save does the rest.
+        self.list.sort_changed.connect(self._touch)
         self.list.show_group(ALL_SOUNDS)
 
         bar = QWidget(central)
