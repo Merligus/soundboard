@@ -58,6 +58,22 @@ Needs readable `/dev/input/event*`, i.e. **membership of the `input` group**. Wo
 any display server, because it bypasses the compositor entirely. The trade-off is inherent: it
 **cannot consume** a key, so F1 fires the pad *and* opens Help in the focused app.
 
+### On-screen overlay (the in-game HUD)
+Needs **Wayland**, a compositor implementing **`zwlr_layer_shell_v1`**, and
+**`layer-shell-qt`**.
+
+* *Verified on KDE Plasma 6.7 / KWin 6.7.4*: KWin advertises `zwlr_layer_shell_v1`
+  **version 5**, `layer-shell-qt` 6.7.4 is part of Plasma, and the HUD renders in all
+  four corners. Screenshot-confirmed drawing above a normal window.
+* **X11 sessions get nothing** — layer-shell is a Wayland protocol with no X11
+  equivalent. A plain always-on-top window is not a substitute: KWin stacks
+  fullscreen windows *above* the "keep above" layer, so it would vanish behind
+  the very thing the overlay exists for.
+* Other Wayland compositors: wlroots-based ones (Sway, Hyprland) implement the same
+  protocol, so it should work. **Unverified.**
+* If the library is missing, the HUD process exits immediately and the app reports
+  why and un-ticks the button. Nothing else is affected.
+
 ### Pitch-preserved speed change
 Needs the `pitch` element from **`gst-plugins-bad`**. Optional — the default speed mode is a plain
 resample (the tape/chipmunk effect) which needs nothing extra.

@@ -21,6 +21,9 @@ Think Windows' Soundpad, for Linux.
 - **Organise sounds into groups**, with a library that persists across restarts.
 - **Sort the list** by hotkey, name, duration or date added — click a column
   header (again to reverse), or right-click for “Sort by”.
+- **On-screen overlay.** `Ctrl+Alt+O` puts the current group's hotkeys on top of a
+  fullscreen game — `F1  - boom`, one line per pad. It ignores clicks, so it never
+  gets in the way. Corner and opacity are settable from the Overlay button.
 - **Playback speed** `0.25×` … `2×`.
 
 ---
@@ -51,8 +54,11 @@ sudo pacman -Syu
 sudo pacman -S --needed pyside6 python-numpy python-soundfile python-evdev \
                         python-gobject gstreamer gst-plugin-pipewire \
                         gst-plugins-base gst-plugins-bad ffmpeg \
-                        pipewire pipewire-pulse
+                        pipewire pipewire-pulse layer-shell-qt
 ```
+
+> `layer-shell-qt` is only needed for the on-screen overlay, and ships with Plasma
+> already. Everything else works without it.
 
 > Run the full `-Syu` first. `pyside6` is ABI-locked to `qt6-base`, and a partial upgrade breaks it
 > immediately.
@@ -115,7 +121,7 @@ correct even if you rebind things in System Settings.
 python3 tests/test_audio_core.py        # and the other test_*.py
 ```
 
-628 headless tests, no audio hardware or display required (they run offscreen). The `spikes/`
+712 headless tests, no audio hardware or display required (they run offscreen). The `spikes/`
 directory holds standalone scripts that verify behaviour against the live system — monitor capture,
 the output path, the hotkey portal handshake, and an end-to-end check that a sound really reaches the
 virtual microphone.

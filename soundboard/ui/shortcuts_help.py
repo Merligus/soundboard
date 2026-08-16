@@ -143,6 +143,8 @@ class ShortcutsHelp(QDialog):
                         Slot.RECORD_OUTPUT: "Record system output",
                         Slot.STOP_ALL: "Stop all sounds",
                         Slot.TOGGLE_ARMED: "Mute / unmute hotkeys",
+                        Slot.TOGGLE_OVERLAY:
+                            "Show / hide the on-screen overlay",
                     }
                     actions.append((label, names.get(slot, slot.value)))
             consumed = ("These work while any other application has focus, and the "

@@ -19,11 +19,12 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
-    QMainWindow, QMessageBox, QProgressBar, QPushButton, QSlider, QSplitter,
-    QToolBar, QToolButton, QVBoxLayout, QWidget,
+    QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton, QSlider,
+    QSplitter, QToolBar, QToolButton, QVBoxLayout, QWidget, QWidgetAction,
 )
 
 from .. import paths
+from ..settings import MIN_OPACITY as OV_MIN_OPACITY
 from ..audio import devices as dv
 from ..audio.decode import DecodeError, export
 from ..audio.engine import AudioEngine, Dest
@@ -198,6 +199,58 @@ class VolumeSlider(QWidget):
         return 0.0 if self._muted else ui_percent_to_gain(self._pct)
 
 
+class OpacitySlider(QWidget):
+    """Opacity control shaped like the mixer's volume strip.
+
+    Lives inside a `QMenu` via `QWidgetAction`, which keeps the growing pile of
+    overlay settings behind one toolbar button instead of spreading across the
+    toolbar. Percentage steps were a row of checkable menu items before; a
+    slider is the right control for a continuous value, and reads the same as
+    the volume sliders next door.
+    """
+
+    def __init__(self, initial: float, on_preview, on_commit, parent=None):
+        super().__init__(parent)
+        self._on_preview = on_preview
+        self._on_commit = on_commit
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(LARGE, SMALL, LARGE, SMALL)
+        lay.setSpacing(SMALL)
+
+        cap = QLabel("Opacity", self)
+        self._slider = QSlider(Qt.Orientation.Horizontal, self)
+        # Never reaches 0: an invisible HUD looks like a broken one, and the
+        # user would have no way to find it again to turn it back up.
+        self._slider.setRange(int(OV_MIN_OPACITY * 100), 100)
+        self._slider.setValue(int(round(initial * 100)))
+        self._slider.setFixedWidth(metrics.gu(8))
+        self._slider.valueChanged.connect(self._on_value)
+        self._slider.sliderReleased.connect(self._commit)
+        self._pct = QLabel(f"{int(round(initial * 100))}%", self)
+        self._pct.setMinimumWidth(metrics.gu(2.2))
+        self._pct.setAlignment(Qt.AlignmentFlag.AlignRight
+                               | Qt.AlignmentFlag.AlignVCenter)
+        for w in (cap, self._slider, self._pct):
+            lay.addWidget(w)
+
+    def _on_value(self, v: int) -> None:
+        self._pct.setText(f"{v}%")
+        self._on_preview(v / 100.0)
+        if not self._slider.isSliderDown():
+            # Keyboard / wheel adjustment never emits sliderReleased.
+            self._commit()
+
+    def _commit(self) -> None:
+        self._on_commit(self._slider.value() / 100.0)
+
+    def set_value(self, opacity: float) -> None:
+        blocked = self._slider.blockSignals(True)
+        self._slider.setValue(int(round(opacity * 100)))
+        self._slider.blockSignals(blocked)
+        self._pct.setText(f"{int(round(opacity * 100))}%")
+
+
 class MainWindow(QMainWindow):
     #: Emitted from the hotkey thread; queued delivery marshals it to the GUI
     #: thread, which is the only place a QWidget may be touched.
@@ -219,6 +272,12 @@ class MainWindow(QMainWindow):
         self._speed = 1.0
         self._warned_default_sink = False
 
+        from .. import settings as settings_mod
+        from ..overlay.controller import OverlayController
+        self._settings_mod = settings_mod
+        self.settings = settings_mod.load()
+        self.overlay = OverlayController()
+
         from ..hotkeys.manager import HotkeyManager
         self.hotkeys = HotkeyManager(self)
         self.hotkeys.set_pad_handler(self._fire_pad)
@@ -235,6 +294,9 @@ class MainWindow(QMainWindow):
         self._refresh_devices()
         self._report_missing()
         self._check_orphans()
+        # Restore the HUD if it was on screen last time.
+        if self.settings.overlay.visible:
+            self._push_overlay()
 
     # -- construction -----------------------------------------------------
     def _build_toolbars(self) -> None:
@@ -273,7 +335,7 @@ class MainWindow(QMainWindow):
         self.act_hotkeys.setCheckable(True)
         ic.icons.themed(self.act_hotkeys, "input-keyboard", self.act_hotkeys.setIcon)
         self.act_hotkeys.setToolTip(
-            "Register F1–F12 and Ctrl+Alt+R/P/X with KDE so they work while "
+            "Register F1–F12, Caps Lock and the Ctrl+Alt keys with KDE so they work while "
             "another app has focus.\nKDE will ask for permission the first time.")
         self.act_hotkeys.toggled.connect(self._toggle_hotkeys)
         tb.addAction(self.act_hotkeys)
@@ -295,6 +357,8 @@ class MainWindow(QMainWindow):
         ic.icons.themed(self.act_help, "help-about", self.act_help.setIcon)
         self.act_help.triggered.connect(self._show_shortcuts)
         tb.addAction(self.act_help)
+
+        self._build_overlay_button(tb)
 
         self.act_vmic = QAction("Enable Virtual Mic", self)
         self.act_vmic.setCheckable(True)
@@ -388,6 +452,7 @@ class MainWindow(QMainWindow):
         outer.addWidget(split, 1)
 
         self.sidebar.group_selected.connect(self.list.show_group)
+        self.sidebar.group_selected.connect(lambda _gid: self._push_overlay())
         self.sidebar.new_group_requested.connect(self._new_group)
         self.sidebar.remove_group_requested.connect(self._remove_group)
         self.sidebar.group_renamed.connect(self._rename_group)
@@ -497,6 +562,7 @@ class MainWindow(QMainWindow):
     def _refresh_views(self) -> None:
         self.sidebar.refresh()
         self.list.refresh()
+        self._push_overlay()
 
     def _refresh_devices(self) -> None:
         nodes = dv.enumerate_nodes()
@@ -890,6 +956,105 @@ class MainWindow(QMainWindow):
         self._note(f"Hotkeys active — {len(bound)} bound. Assign a pad to a sound "
                    "with right-click → Assign Hotkey…, then press it from any app.")
 
+    # -- on-screen overlay ------------------------------------------------
+    def _build_overlay_button(self, tb) -> None:
+        """A single toolbar button carrying the whole overlay configuration.
+
+        A checkable action plus a menu, rather than a settings page: there are
+        exactly three knobs and two of them are one-click choices.
+        """
+        from ..settings import CORNER_LABELS, CORNERS
+
+        self.act_overlay = QAction("Overlay", self)
+        self.act_overlay.setCheckable(True)
+        self.act_overlay.setChecked(self.settings.overlay.visible)
+        self.act_overlay.setToolTip(
+            "Show the current group's hotkeys on top of a fullscreen game "
+            "(Ctrl+Alt+O)")
+        ic.icons.themed(self.act_overlay, "view-visible", self.act_overlay.setIcon)
+        self.act_overlay.toggled.connect(self._set_overlay_visible)
+
+        btn = QToolButton(tb)
+        btn.setDefaultAction(self.act_overlay)
+        btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+
+        menu = QMenu(btn)
+        corner_menu = menu.addMenu("Corner")
+        self._overlay_corner_actions = {}
+        for c in CORNERS:
+            act = corner_menu.addAction(
+                CORNER_LABELS[c], lambda _=False, v=c: self._set_overlay_corner(v))
+            act.setCheckable(True)
+            act.setChecked(self.settings.overlay.corner == c)
+            self._overlay_corner_actions[c] = act
+
+        menu.addSeparator()
+        self.overlay_opacity = OpacitySlider(
+            self.settings.overlay.opacity,
+            on_preview=self._preview_overlay_opacity,
+            on_commit=self._set_overlay_opacity, parent=menu)
+        holder = QWidgetAction(menu)
+        holder.setDefaultWidget(self.overlay_opacity)
+        menu.addAction(holder)
+
+        btn.setMenu(menu)
+        tb.addWidget(btn)
+
+    def _save_settings(self) -> None:
+        try:
+            self._settings_mod.save(self.settings)
+        except OSError as e:
+            self._note(f"Could not save settings: {e}")
+
+    def _set_overlay_visible(self, on: bool) -> None:
+        self.settings.overlay.visible = bool(on)
+        self._save_settings()
+        self._push_overlay()
+        if on and not self.overlay.error:
+            n = len(self._overlay_lines())
+            if not n:
+                self._note("Overlay is on, but no sound in this group has a "
+                           "hotkey yet — assign one with right-click → "
+                           "Assign Hotkey…")
+
+    def _set_overlay_corner(self, corner: str) -> None:
+        self.settings.overlay.corner = corner
+        for c, act in self._overlay_corner_actions.items():
+            act.setChecked(c == corner)
+        self._save_settings()
+        self._push_overlay()
+
+    def _preview_overlay_opacity(self, value: float) -> None:
+        """Live feedback while dragging — pushed, but not written to disk."""
+        self.settings.overlay.opacity = float(value)
+        self._push_overlay()
+
+    def _set_overlay_opacity(self, value: float) -> None:
+        """Dragging finished. Saving on every tick would be a disk write per
+        pixel of slider travel."""
+        self.settings.overlay.opacity = float(value)
+        self._save_settings()
+        self._push_overlay()
+
+    def _overlay_lines(self) -> list[str]:
+        from ..overlay.model import lines_for
+        return lines_for(self.lib, self.sidebar.current_group)
+
+    def _push_overlay(self) -> None:
+        """Send the current state to the HUD process. Cheap and idempotent."""
+        ov = self.settings.overlay
+        ok = self.overlay.push(self._overlay_lines(), ov.corner, ov.opacity,
+                               ov.visible)
+        if not ok and self.overlay.error:
+            self._note(f"Overlay: {self.overlay.error}")
+            self.settings.overlay.visible = False
+            self.act_overlay.setChecked(False)
+
+    def _toggle_overlay_from_hotkey(self) -> None:
+        """Runs on the GUI thread via `slot_fired` — safe to touch widgets."""
+        self.act_overlay.setChecked(not self.act_overlay.isChecked())
+
     def _set_speed_index(self, index: int) -> None:
         """Global speed hotkey. Runs on the hotkey thread.
 
@@ -926,6 +1091,9 @@ class MainWindow(QMainWindow):
 
     def _on_slot_fired(self, slot_value: str) -> None:
         s = self.lib.for_slot(slot_value)
+        if slot_value == "toggle-overlay":
+            self._toggle_overlay_from_hotkey()
+            return
         if slot_value == "toggle-armed":
             self._note("Hotkeys armed." if self.hotkeys.armed
                        else "Hotkeys muted — press the toggle again to re-arm.")
@@ -1083,6 +1251,9 @@ class MainWindow(QMainWindow):
         self._health_timer.stop()
         self._save_timer.stop()
         self._flush_library()
+        # Before anything else: a HUD left running would sit above every
+        # window with no owner to dismiss it.
+        self.overlay.stop()
         try:
             self.hotkeys.stop()      # releases the keys back to other apps
         finally:

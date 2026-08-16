@@ -1,3 +1,129 @@
+# Round 6 (2026-08-15)
+
+## 18. Shortcut defaults reshuffled, overlay polish — ✅ DONE
+
+New shipped defaults, all four at the user's request:
+
+| Slot | Was | Now |
+|---|---|---|
+| `record-output` | `Ctrl+Alt+P` | **`Ctrl+Alt+R`** |
+| `record-mic` | `Ctrl+Alt+R` | **`Ctrl+Alt+P`** |
+| `stop-all` | `Ctrl+Alt+X` | **`Caps Lock`** |
+| `toggle-overlay` | ``Ctrl+Alt+` `` | **`Ctrl+Alt+O`** |
+
+R/P are deliberately **not** mnemonic — R is the more comfortable key and the
+output recording is the commoner action. Only `preferred_trigger` changed; the
+slot ids and their handlers are untouched, so nothing had to move in the UI.
+
+### Changing a default does not change an existing binding
+`preferred_trigger` is advisory. KDE stores the active binding per slot id in
+`kglobalshortcutsrc` and its value wins, which is the whole reason slot ids are
+frozen. On a machine that has already registered, the new defaults apply to
+**nothing** — the stored line still reads `record-mic=Ctrl+Alt+R,...`.
+
+Two ways out, neither of which involves writing to `kglobalshortcutsrc` (it is
+KDE-owned, and editing it under a running KDE can lose other apps' shortcuts):
+
+* **Fix Hotkeys…** in the toolbar, which opens KDE's own editor.
+* KDE's sanctioned reset for one component, verified present on Plasma 6.7:
+  `qdbus6 org.kde.kglobalaccel /component/soundboard org.kde.kglobalaccel.Component.cleanUp`
+  then re-enable hotkeys. The approval dialog reappears, which is expected.
+
+Caps Lock as a *trigger key* rather than a modifier was already proven to work:
+this machine's `kglobalshortcutsrc` showed the user had bound it manually
+(`stop-all=CapsLock\tCtrl+Alt+X`). Note the portal **consumes** it, so while
+hotkeys are armed Caps Lock stops toggling caps.
+
+### The overlay ignores clicks
+`WA_TransparentForMouseEvents` is intra-app only — clicks were landing on the
+HUD and dying there. The fix is the **`Qt::WindowTransparentForInput`** window
+flag, which QtWayland turns into an empty **input region** on the surface, so
+the compositor routes pointer events to whatever is underneath. Re-verified by
+screenshot that the surface still renders with it set.
+
+### Opacity is a slider
+Five checkable percentage items became one `OpacitySlider` in the same menu, via
+`QWidgetAction` — the right control for a continuous value, and it matches the
+mixer's volume strips. Dragging previews live but only writes `settings.json` on
+release; saving per `valueChanged` would be a disk write per pixel of travel.
+The minimum is clamped above zero: a fully invisible HUD looks like a broken one
+and cannot be found again to turn back up.
+
+## 17. On-screen overlay, Discord-style — ✅ DONE
+
+`Ctrl+Alt+\`` shows the **current group's** hotkey-bound sounds on top of whatever
+is running, one fixed-width row per pad:
+
+```
+F1  - boom
+F3  - aplau
+F12 - Cazal
+```
+
+Names are clipped and padded to 5 characters and the `F12` field to 3, so the box
+never changes width when the group changes — a HUD that resizes itself in
+peripheral vision is worse than one that wastes a few pixels. Corner (4) and
+opacity are in the Overlay toolbar button's menu and persist in `settings.json`,
+which is the first thing to use that file.
+
+### Not the technique Discord uses
+Discord and Steam inject into the game's GL/Vulkan swapchain via `LD_PRELOAD`,
+because on Windows nothing above the app can reach exclusive fullscreen. That is
+fragile, breaks per game, and trips anti-cheat — and it is why **Discord's overlay
+does not work on Linux at all**.
+
+Wayland makes it unnecessary. `zwlr_layer_shell_v1` has an `overlay` *layer* that
+sits above fullscreen windows; it is what Plasma's own volume OSD uses. A plain
+always-on-top window would **not** work: Wayland has no client-side stacking, and
+KWin puts fullscreen above the "keep above" layer.
+
+### Why it is a separate process
+`LayerShellQt::Shell::useLayerShell()` switches the shell integration for the
+**whole process**. Calling it in the main app would turn the main window and every
+dialog into anchored panels. So `soundboard.overlay` is spawned as a child, fed
+one JSON object per line on stdin carrying the complete state each time — no
+incremental protocol, so a dropped message self-corrects and the child can be
+restarted at any point. It exits on EOF, and `closeEvent` stops it first: a HUD
+left above every window with no owner would be a genuinely bad failure.
+
+### Reaching a C++ API from PySide6
+LayerShellQt has no Python bindings, but its API is `Q_PROPERTY`-based:
+
+```python
+lib = ctypes.CDLL("libLayerShellQtInterface.so")
+lib._ZN12LayerShellQt5Shell13useLayerShellEv()
+addr = lib._ZN12LayerShellQt6Window3getEP7QWindow(ptr)
+ls = shiboken6.wrapInstance(addr, QObject)   # now a plain QObject
+ls.setProperty("layer", 3)                   # LayerOverlay
+```
+
+Two things measured rather than assumed:
+
+* **Enum properties can be written but not read.** `property("layer")` raises
+  `Can't find converter for 'LayerShellQt::Window::Layer'`. Write-only.
+* **Anchors are read when the surface is created**, so changing corner means
+  hiding and re-showing the window, not just setting a property.
+
+`keyboardInteractivity` is `None`, so the HUD never takes focus — the game keeps
+receiving every key, including the pads the HUD is describing.
+
+### The toggle key
+Originally `CTRL+ALT+grave`, changed to **`CTRL+ALT+o`** — backtick was a bad
+choice on a pt_BR layout, where that physical key is labelled `'` / `"`. The
+grave entry has been removed from `triggers.py`, restoring its no-punctuation
+rule: under the portal a key name is a *keysym* resolved against the active
+layout, while the evdev code is *positional*, so punctuation is the one place
+the two backends can disagree.
+
+### Verification
+Formatting, settings and the pipe protocol are covered headlessly
+(`tests/test_overlay.py`). The compositor side cannot be — `spikes/overlay_layer.py`
+drives the real process through all four corners and an opacity sweep against a
+live session. Confirmed by screenshot that it renders above a normal window.
+**Still unverified: above a genuine fullscreen game** — that needs a game running.
+
+---
+
 # Round 5 (2026-08-15)
 
 ## 15. Renaming a group did nothing — ✅ FIXED

@@ -34,6 +34,7 @@ class Slot(str, enum.Enum):
     RECORD_OUTPUT = "record-output"
     STOP_ALL = "stop-all"
     TOGGLE_ARMED = "toggle-armed"
+    TOGGLE_OVERLAY = "toggle-overlay"
 
     # Playback speed, one per entry in `audio.speed.SPEEDS`. Global so the speed
     # can be changed without leaving a game.
@@ -106,11 +107,19 @@ def default_specs() -> list[ShortcutSpec]:
     specs = [ShortcutSpec(p, f"Play sound {p.pad_number}", f"F{p.pad_number}")
              for p in PADS]
     specs += [
-        ShortcutSpec(Slot.RECORD_MIC, "Record microphone", "CTRL+ALT+r"),
-        ShortcutSpec(Slot.RECORD_OUTPUT, "Record system output", "CTRL+ALT+p"),
-        ShortcutSpec(Slot.STOP_ALL, "Stop all sounds", "CTRL+ALT+x"),
+        # R records the *output* and P the *mic* — the opposite of what the
+        # letters suggest, and deliberate: chosen by the user, who reaches for
+        # R far more often and wants it on the more comfortable key.
+        ShortcutSpec(Slot.RECORD_OUTPUT, "Record system output", "CTRL+ALT+r"),
+        ShortcutSpec(Slot.RECORD_MIC, "Record microphone", "CTRL+ALT+p"),
+        # Caps Lock alone: a single key reachable blind, mid-game, with no
+        # modifier. Under the portal it is consumed, so it stops toggling caps
+        # while hotkeys are armed — see docs/TODO.md.
+        ShortcutSpec(Slot.STOP_ALL, "Stop all sounds", "Caps_Lock"),
         ShortcutSpec(Slot.TOGGLE_ARMED, "Arm / disarm soundboard hotkeys",
                      "CTRL+ALT+s"),
+        ShortcutSpec(Slot.TOGGLE_OVERLAY, "Show / hide the on-screen overlay",
+                     "CTRL+ALT+o"),
     ]
     # Ctrl+Alt+1..8 — probed free on KDE, and NOT the Ctrl+Alt+F-key range,
     # which is the kernel VT switch and would drop the user to a console.

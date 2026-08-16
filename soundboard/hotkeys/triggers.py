@@ -37,6 +37,9 @@ _NAMED: dict[str, int] = {
     "pause": 119, "scroll_lock": 70, "print": 99,
     "left": 105, "right": 106, "up": 103, "down": 108,
     "minus": 12, "equal": 13, "slash": 53,
+    # Caps Lock as a *trigger key*, not a modifier. Positionally identical on
+    # every layout, so unlike punctuation the two backends agree.
+    "caps_lock": 58,
 }
 
 _LETTERS = {
@@ -98,6 +101,14 @@ def is_blocked(trigger: str) -> bool:
     return norm in BLOCKED_TRIGGERS
 
 
+#: Named keys whose spec spelling reads badly when merely capitalised.
+_PRETTY_KEYS = {
+    "caps_lock": "Caps Lock", "scroll_lock": "Scroll Lock",
+    "kp_enter": "Enter (numpad)", "prior": "Page Up", "next": "Page Down",
+    "print": "Print Screen", "minus": "-", "equal": "=", "slash": "/",
+}
+
+
 def pretty(trigger: str) -> str:
     """Human-readable form for the UI: `CTRL+ALT+r` -> `Ctrl+Alt+R`."""
     if not trigger:
@@ -111,6 +122,8 @@ def pretty(trigger: str) -> str:
             out.append("Meta")
         elif u in ("SHIFT", "CTRL", "ALT", "CAPS", "NUM"):
             out.append(u.capitalize())
+        elif p.lower() in _PRETTY_KEYS:
+            out.append(_PRETTY_KEYS[p.lower()])
         elif len(p) == 1:
             out.append(p.upper())
         else:

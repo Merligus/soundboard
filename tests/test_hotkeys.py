@@ -48,16 +48,28 @@ def test_slots():
 def test_default_specs():
     print("\ndefault specs")
     specs = default_specs()
-    check(len(specs) == 24, f"12 pads + 4 actions + 8 speeds ({len(specs)})")
+    check(len(specs) == 25, f"12 pads + 5 actions + 8 speeds ({len(specs)})")
     by = {s.slot: s for s in specs}
     check(by[PADS[0]].preferred_trigger == "F1", "pad 1 defaults to bare F1")
     check(by[PADS[11]].preferred_trigger == "F12", "pad 12 defaults to bare F12")
     # Shift+R / Shift+P are text-producing chords: consumed globally under the
     # portal, they would stop the user typing a capital R or P anywhere.
-    check(by[Slot.RECORD_MIC].preferred_trigger == "CTRL+ALT+r",
-          "record-mic avoids Shift+R")
-    check(by[Slot.RECORD_OUTPUT].preferred_trigger == "CTRL+ALT+p",
-          "record-output avoids Shift+P")
+    # R records the OUTPUT and P the MIC — the letters are deliberately not
+    # mnemonic; the user picked the more comfortable key for the commoner action.
+    check(by[Slot.RECORD_OUTPUT].preferred_trigger == "CTRL+ALT+r",
+          "record-output is Ctrl+Alt+R")
+    check(by[Slot.RECORD_MIC].preferred_trigger == "CTRL+ALT+p",
+          "record-mic is Ctrl+Alt+P")
+    check(by[Slot.STOP_ALL].preferred_trigger == "Caps_Lock",
+          "stop-all is bare Caps Lock")
+    check(by[Slot.TOGGLE_OVERLAY].preferred_trigger == "CTRL+ALT+o",
+          "overlay toggle is Ctrl+Alt+O")
+    # Every default must be resolvable by the evdev backend too, or that
+    # backend silently binds nothing for it.
+    for spec in specs:
+        if spec.preferred_trigger:
+            check(tg.parse_trigger(spec.preferred_trigger) is not None,
+                  f"{spec.slot.value} trigger {spec.preferred_trigger} parses")
     triggers = [s.preferred_trigger for s in specs]
     check(len(triggers) == len(set(triggers)),
           "no two shortcuts share a trigger (one clash disables KDE's whole dialog)")
@@ -67,7 +79,7 @@ def test_default_specs():
     alt = fkey_preset()
     check(alt[0].preferred_trigger == "CTRL+SHIFT+F1",
           "the alternate preset frees the bare F-keys")
-    check(len(alt) == 24, "the preset still covers every slot")
+    check(len(alt) == 25, "the preset still covers every slot")
 
 
 def test_speed_slots():
@@ -153,6 +165,10 @@ def test_trigger_parsing():
     check(tg.pretty("CTRL+ALT+r") == "Ctrl+Alt+R", "pretty form for the UI")
     check(tg.pretty("LOGO+a") == "Meta+A", "LOGO displays as Meta")
     check(tg.pretty("") == "—", "an unbound trigger shows a dash")
+    check(tg.pretty("Caps_Lock") == "Caps Lock",
+          "a lock key reads as words, not Caps_lock")
+    check(tg.keycode_for("Caps_Lock") == 58,
+          "Caps Lock resolves for the evdev backend too")
 
 
 def test_blocked_triggers():
